@@ -2,7 +2,6 @@ package com.miozira.presentation.parent
 
 import com.miozira.core.result.AppResult
 import com.miozira.data.repository.SettingsRepository
-import com.miozira.domain.reset.ResetService
 import com.miozira.domain.reset.ResetSummary
 import com.miozira.services.permissions.MicrophonePermissionState
 import com.miozira.services.permissions.PermissionService
@@ -24,7 +23,7 @@ data class ParentActionsState(
 }
 
 class ParentActionsController(
-    private val resetService: ResetService,
+    private val resetUserData: suspend () -> AppResult<ResetSummary>,
     private val settings: SettingsRepository,
     private val permissions: PermissionService,
 ) {
@@ -77,7 +76,8 @@ class ParentActionsController(
 
     suspend fun confirmReset() {
         if (!_state.value.resetConfirmationRequired) return
-        when (val result = resetService.resetUserData()) {
+        _state.value = _state.value.copy(resetConfirmationRequired = false)
+        when (val result = resetUserData()) {
             is AppResult.Failure -> _state.value = _state.value.copy(
                 resetConfirmationRequired = false,
                 notice = ParentActionsState.Notice.ERROR,

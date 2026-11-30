@@ -19,6 +19,9 @@ import com.miozira.data.repository.FamilyRecordingCleanup
 import com.miozira.data.repository.RoomResetCoordinator
 import com.miozira.domain.session.ChildSessionController
 import com.miozira.domain.session.LearningSessionEngine
+import com.miozira.domain.session.SessionSchedule
+import com.miozira.core.time.AndroidLocalDay
+import com.miozira.services.permissions.decideAttemptMeasurement
 import com.miozira.domain.adaptive.AdaptivePairPlanner
 import com.miozira.domain.transfer.RealWorldTransferService
 import com.miozira.presentation.parent.ParentAccessController
@@ -54,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var parentController: ParentController
     private lateinit var familyRecordingController: FamilyRecordingController
     private lateinit var parentActionsController: ParentActionsController
+    private var startupDone = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +77,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val childDetector = AndroidSpeechAttemptDetector(applicationContext)
+        val settings = DataStoreSettingsRepository(applicationContext.mioziraSettingsDataStore)
         val privateFileStore = AndroidPrivateFileStore(applicationContext)
         val familyRepository = RoomFamilyRecordingRepository(database.familyRecordingDao())
         val familyService = AndroidFamilyRecordingService(privateFileStore, privateFileStore, childDetector)
@@ -83,47 +88,42 @@ class MainActivity : ComponentActivity() {
             nowMs = { AndroidClock.nowMs() },
             idGenerator = { UUID.randomUUID().toString() },
         )
-        val settings = DataStoreSettingsRepository(applicationContext.mioziraSettingsDataStore)
-        parentActionsController = ParentActionsController(
-            ResetService(
-                RoomResetCoordinator(
-                    resetDao = database.resetDao(),
-                    recordingCleanup = FamilyRecordingCleanup {
-                        when (val result = familyRepository.getAll()) {
-                            is com.miozira.core.result.AppResult.Failure -> result
-                            is com.miozira.core.result.AppResult.Success -> {
-                                var deleted = 0
-                                for (metadata in result.value) {
-                                    when (val deleteFile = familyService.delete(metadata.fileId)) {
-                                        is com.miozira.core.result.AppResult.Success -> {
-                                            when (val deleteMetadata = familyRepository.delete(metadata.pairId)) {
-                                                is com.miozira.core.result.AppResult.Success -> deleted++
-                                                is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup deleteMetadata
-                                            }
+        val resetService = ResetService(
+            RoomResetCoordinator(
+                resetDao = database.resetDao(),
+                recordingCleanup = FamilyRecordingCleanup {
+                    when (val result = familyRepository.getAll()) {
+                        is com.miozira.core.result.AppResult.Failure -> result
+                        is com.miozira.core.result.AppResult.Success -> {
+                            var deleted = 0
+                            for (metadata in result.value) {
+                                when (val deleteFile = familyService.delete(metadata.fileId)) {
+                                    is com.miozira.core.result.AppResult.Success -> {
+                                        when (val deleteMetadata = familyRepository.delete(metadata.pairId)) {
+                                            is com.miozira.core.result.AppResult.Success -> deleted++
+                                            is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup deleteMetadata
                                         }
-                                        is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup com.miozira.core.result.AppResult.Failure(
-                                            com.miozira.core.result.AppError.Unavailable("Could not delete family recordings"),
-                                        )
                                     }
+                                    is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup com.miozira.core.result.AppResult.Failure(
+                                        com.miozira.core.result.AppError.Unavailable("Could not delete family recordings"),
+                                    )
                                 }
-                                privateFileStore.deleteOrphanTemporaryFiles().let { cleanup ->
-                                    when (cleanup) {
-                                        is com.miozira.core.result.AppResult.Failure -> cleanup
-                                        is com.miozira.core.result.AppResult.Success -> com.miozira.core.result.AppResult.Success(deleted)
-                                    }
+                            }
+                            privateFileStore.deleteOrphanTemporaryFiles().let { cleanup ->
+                                when (cleanup) {
+                                    is com.miozira.core.result.AppResult.Failure -> cleanup
+                                    is com.miozira.core.result.AppResult.Success -> com.miozira.core.result.AppResult.Success(deleted)
                                 }
                             }
                         }
-                    },
-                    settings = settings,
-                    clock = AndroidClock,
-                    onResetComplete = {
-                        permissionHistory.edit().remove("record_audio_requested").apply()
-                    },
-                ),
+                    }
+                },
+                settings = settings,
+                clock = AndroidClock,
+                onResetComplete = {
+                    permissionHistory.edit().remove("record_audio_requested").apply()
+                },
             ),
-            settings,
-            permissionService,
         )
         parentController = ParentController(
             dataSource = RoomParentDataSource(database.interactionDao()),
@@ -168,9 +168,23 @@ class MainActivity : ComponentActivity() {
                 ),
             ),
             persistence = persistence,
+            schedule = SessionSchedule(RoomSessionRepository(database.sessionDao()), AndroidLocalDay, AndroidClock),
             audioService = audioService,
             clock = AndroidClock,
             scope = serviceScope,
+            readyLanguages = PrototypeContentRepository::readyLanguages,
+            speechAttemptDetector = childDetector,
+            measurement = {
+                decideAttemptMeasurement(
+                    settings.isSpeechAttemptDetectionEnabled() == com.miozira.core.result.AppResult.Success(true),
+                    permissionService.getMicrophonePermissionState(),
+                )
+            },
+        )
+        parentActionsController = ParentActionsController(
+            resetUserData = { childSessionController.resetLearningData { resetService.resetUserData() } },
+            settings = settings,
+            permissions = permissionService,
         )
         serviceScope.launch {
             privateFileStore.deleteOrphanTemporaryFiles()
@@ -179,7 +193,8 @@ class MainActivity : ComponentActivity() {
                 nowMs = System::currentTimeMillis,
             ).seedContent(PrototypeContentRepository.contentVersion)
             RoomRecoveryService(database.recoveryDao(), AndroidClock).recoverInterruptedSessions()
-            childSessionController.start()
+            childSessionController.open()
+            startupDone = true
         }
         setContent {
             MioziraApp(
@@ -206,7 +221,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (::childSessionController.isInitialized) childSessionController.onForeground()
+        // Before startup finishes (seed and recovery), onCreate's own open() covers the first start.
+        if (startupDone) serviceScope.launch { childSessionController.open() }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {

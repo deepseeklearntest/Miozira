@@ -149,25 +149,10 @@ Parent family recording is a separate use case and may use a higher-level record
 
 # 8. Listening Window
 
-Recommended Prototype 0.1 duration:
-
-> approximately **2–3 seconds**
-
-The exact value should be configurable.
-
-Suggested constant:
-
-```text
-speechAttemptWindowMs = 2500
-```
-
-Initial tests may compare:
-
-```text
-2000 ms
-2500 ms
-3000 ms
-```
+The standard word turn uses the **four-second** response window from the
+[November 16 UI/UX spec](../superpowers/specs/2026-11-16-ui-ux-design.md).
+The ring and detector share this maximum duration. Capture ends early if
+speech-like activity is detected.
 
 ---
 
@@ -812,7 +797,7 @@ State result callbacks should be marshaled safely to the controller.
 
 The detector should remain lightweight.
 
-A 2–3 second window with simple RMS/noise analysis should not require:
+A short response window with simple RMS/noise analysis should not require:
 
 - neural models;
 - continuous FFT-heavy processing;
@@ -1457,7 +1442,7 @@ Parent messaging must remain consistent:
 Prototype 0.1 microphone behavior is deliberately narrow:
 
 1. Android uses a likely `AudioRecord`-based short capture window;
-2. capture lasts roughly 2–3 seconds;
+2. capture lasts at most four seconds for a standard word turn;
 3. PCM remains transient in memory;
 4. simple local noise-relative voice-activity heuristics determine whether speech-like activity occurred;
 5. no transcript or pronunciation score exists;

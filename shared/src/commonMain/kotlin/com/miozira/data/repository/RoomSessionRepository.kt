@@ -8,10 +8,13 @@ import com.miozira.core.result.AppResult
 import com.miozira.data.db.dao.SessionDao
 import com.miozira.data.db.entity.InteractionEntity
 import com.miozira.data.db.entity.SessionEntity
+import com.miozira.domain.session.SessionEndReason
+import com.miozira.domain.session.SessionHistory
+import kotlinx.coroutines.CancellationException
 
 class RoomSessionRepository(
     private val sessionDao: SessionDao,
-) {
+) : SessionHistory {
     suspend fun createSession(
         sessionId: SessionId,
         startedAtMs: Long,
@@ -57,9 +60,29 @@ class RoomSessionRepository(
         )
     }
 
+    /** Idempotent: only a session that has not ended yet is changed. */
+    suspend fun endSession(sessionId: SessionId, reason: SessionEndReason, endedAtMs: Long): AppResult<Unit> = writeSafely {
+        sessionDao.endSession(sessionId.value, reason.name, endedAtMs)
+    }
+
+    override suspend fun completedSessionCount(): AppResult<Int> = readSafely { sessionDao.completedSessionCount() }
+
+    override suspend fun lastCompletedAtMs(atOrBeforeMs: Long): AppResult<Long?> =
+        readSafely { sessionDao.lastCompletedAtMs(atOrBeforeMs) }
+
+    private suspend fun <T> readSafely(block: suspend () -> T): AppResult<T> = try {
+        AppResult.Success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        AppResult.Failure(AppError.Unexpected("Could not read local session data"))
+    }
+
     private suspend fun writeSafely(block: suspend () -> Unit): AppResult<Unit> = try {
         block()
         AppResult.Success(Unit)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (error: Exception) {
         AppResult.Failure(AppError.Unexpected("Could not save local session data"))
     }
