@@ -1,8 +1,8 @@
 package com.miozira.services.microphone
 
 data class SpeechAttemptConfig(
-    val version: String = "prototype-0.1-v1",
-    val windowDurationMs: Long = 2_500L,
+    val version: String = "prototype-0.1-v2",
+    val windowDurationMs: Long = DEFAULT_WINDOW_DURATION_MS,
     val frameDurationMs: Int = 25,
     val noiseCalibrationMs: Long = 200L,
     val thresholdMargin: Double = 3.0,
@@ -16,6 +16,10 @@ data class SpeechAttemptConfig(
         require(thresholdMargin > 1.0)
         require(minimumActiveDurationMs >= frameDurationMs)
         require(maximumSilenceGapMs >= 0)
+    }
+
+    companion object {
+        const val DEFAULT_WINDOW_DURATION_MS = 4_000L
     }
 
     val calibrationFrameCount: Int

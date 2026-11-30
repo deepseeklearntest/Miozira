@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlin.test.Test
@@ -31,7 +32,15 @@ class ManifestPolicyTest {
     @Test
     fun mainActivity_isLockedToLandscape() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val info = context.packageManager.getActivityInfo(ComponentName(context, "com.miozira.MainActivity"), 0)
+        val activity = ComponentName(context, "com.miozira.MainActivity")
+        val info = context.packageManager.getActivityInfo(activity, 0)
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, info.screenOrientation)
+        if (Build.VERSION.SDK_INT >= 36) {
+            val compatibility = context.packageManager.getProperty(
+                "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY",
+                activity,
+            )
+            assertEquals(true, compatibility.boolean)
+        }
     }
 }

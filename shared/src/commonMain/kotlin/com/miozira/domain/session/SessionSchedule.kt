@@ -12,10 +12,8 @@ class SessionSchedule(
 ) {
     // A failed read counts as not finished, so a read error never locks the child out.
     suspend fun todayIsFinished(): Boolean {
-        val last = (history.lastCompletedAtMs() as? AppResult.Success)?.value ?: return false
         val now = clock.nowMs()
-        // A completion stamped after now means the clock moved back; it is not today's session.
-        if (last > now) return false
+        val last = (history.lastCompletedAtMs(now) as? AppResult.Success)?.value ?: return false
         return isSameDay(last, now)
     }
 

@@ -21,7 +21,10 @@ private class FakeHistory(
     var lastCompleted: AppResult<Long?> = AppResult.Success(null),
 ) : SessionHistory {
     override suspend fun completedSessionCount(): AppResult<Int> = count
-    override suspend fun lastCompletedAtMs(): AppResult<Long?> = lastCompleted
+    override suspend fun lastCompletedAtMs(atOrBeforeMs: Long): AppResult<Long?> = when (val result = lastCompleted) {
+        is AppResult.Failure -> result
+        is AppResult.Success -> AppResult.Success(result.value?.takeIf { it <= atOrBeforeMs })
+    }
 }
 
 private class FakeClock(var now: Long) : Clock {

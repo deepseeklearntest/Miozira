@@ -74,7 +74,7 @@ This document tracks unresolved product, content, engineering, and UX questions 
 - **Context:** The manifest sets no `android:screenOrientation` and the code sets no `requestedOrientation`. Found during the parent-area review on 2026-11-17. The gap predates the parent-area plan and is outside its scope.
 - **Impact:** The tablet can turn the app to portrait, which breaks a stated invariant.
 - **Required:** Decide the enforcement point (manifest attribute or runtime) in a separate change.
-- **Resolution (2026-11-18):** The child-session work sets `android:screenOrientation="landscape"` in the manifest, and `ManifestPolicyTest` asserts it; see OQ-017.
+- **Resolution:** The child-session work sets `android:screenOrientation="landscape"` and opts the activity out of Android 16's large-screen orientation override while targeting API 36. Recheck landscape behavior before raising the target to API 37, which removes the opt-out. See OQ-017.
 
 ### OQ-011: Parent Area Home Omits Two Spec Categories Until Their Data Exists
 - **Referenced in:** `docs/superpowers/specs/2026-11-16-ui-ux-design.md` §10.2–10.3; `docs/superpowers/plans/2026-11-17-parent-area.md` ("Decisions made in this plan" and "Not in this plan")
@@ -158,17 +158,15 @@ This document tracks unresolved product, content, engineering, and UX questions 
 - **Impact:** Within the spec's limit of two or three new words per block. Accepted for the prototype.
 
 ### OQ-024: `CancellationException` Is Swallowed by Room Helpers
-- **Context:** `RoomSessionRepository.readSafely` and `writeSafely` catch `Exception`, which includes `CancellationException`, so cancellation becomes an ordinary failure.
-- **Impact:** The child-session controller guards its own paths (`NonCancellable` on the end write; a cancelled-or-paused check before ending as a content error), so today's flows are safe. Other callers may not be.
-- **Required:** A sweep of the Room helpers to rethrow cancellation.
+- **Resolution in the session path:** `RoomSessionRepository` rethrows `CancellationException`. A cancelled interaction insert is retried with its original ID so a row committed before cancellation can still receive evidence.
+- **Required:** Check the other Room helpers for the same cancellation behavior.
 
 ### OQ-025: Child Session Deferred Items
-- The microphone-off state is written at the end of the turn, not at its start (the reducer decides this); the detector window is now the full turn (4000 ms).
+- The microphone-off state is written at the end of the turn. The November 16 UI/UX spec's four-second ring and the detector now use the same duration for a standard word turn. The older two-to-three-second guidance predates this interaction.
 - The word cross-fade is keyed on the pair, so a repeat of the same pair does not cross-fade (the per-interaction flags do reset).
 - `SessionEndTest` (Room) and the other connected tests were compiled but not run: no device was attached.
 - The Xiaomi Pad check and the emulator screenshot check of the word screen were not done.
 - A clip that cannot open is reported twice (`onFailed(null)` and the returned `Failure`); the second `AudioPlaybackFailed` is rejected as invalid. Harmless; drop one path when convenient.
-- A background that cancels the step after the interaction row is inserted leaves a row that never completes; `resume()` creates a new one for the same step. Recovery sees it; no exposure is invented.
 - `AndroidSpeechAttemptDetector` handle ids are `session:interaction`, so the handle of a replayed interaction equals the earlier one. The late-result check relies on main-thread ordering, not on handle uniqueness. Make the id unique per start.
 
 ---

@@ -364,6 +364,85 @@ class ChildSessionControllerTest {
     }
 
     @Test
+    fun backgroundAfterTheNextWordWasSaved_reusesItsPersistedId() = runBlocking<Unit> {
+        val h = Harness()
+        h.controller.open()
+        h.persistence.holdAfterInteractionSaved = CompletableDeferred()
+        h.runTurn()
+        val saved = h.persistence.interactions.last()
+        h.controller.onBackground()
+        h.controller.open()
+
+        assertEquals(2, h.persistence.interactions.size)
+        assertEquals(saved.interactionId, h.word().interactionId)
+        h.controller.tap()
+        assertEquals(saved.interactionId, h.audio.requests.last().interactionId)
+    }
+
+    @Test
+    fun parentReset_stopsTheOldSession_andOpensAFreshOneOnReturn() = runBlocking<Unit> {
+        val detector = FakeDetector()
+        val h = Harness(measurement = AttemptMeasurementDecision.OPEN_WINDOW, detector = detector)
+        h.controller.open()
+        val old = h.persistence.interactions.single()
+        h.controller.tap()
+        h.audio.finishWord()
+        h.pauses.finish(T.invitePauseMs)
+        val oldHandle = detector.lastHandle!!
+
+        h.controller.resetLearningData {
+            assertIs<ChildScreenState.Quiet>(h.controller.state.value)
+            assertEquals(1, detector.stopAllCalls)
+            assertEquals(1, h.audio.stopAllCalls)
+            h.persistence.sessions.clear()
+            h.persistence.interactions.clear()
+        }
+
+        assertTrue(h.persistence.sessions.isEmpty())
+        h.controller.openAfterLearningDataReset()
+        val fresh = h.persistence.interactions.single()
+        assertNotEquals(old.sessionId, fresh.sessionId)
+        assertEquals(0, fresh.sequenceIndex)
+        detector.listener!!.onAttemptDetected(oldHandle)
+        assertTrue(h.persistence.attempts.isEmpty())
+        h.controller.tap()
+        assertEquals(fresh.interactionId, h.audio.requests.last().interactionId)
+    }
+
+    @Test
+    fun parentResetWhileBackgrounded_waitsUntilForegroundToOpen() = runBlocking<Unit> {
+        val h = Harness()
+        h.controller.open()
+        h.controller.resetLearningData {
+            h.persistence.sessions.clear()
+            h.persistence.interactions.clear()
+            h.controller.onBackground()
+        }
+
+        h.controller.openAfterLearningDataReset()
+        assertTrue(h.persistence.sessions.isEmpty())
+        h.controller.open()
+        assertEquals(1, h.persistence.sessions.size)
+    }
+
+    @Test
+    fun earlySilenceResult_keepsTheRingVisibleUntilTheTurnEnds() = runBlocking<Unit> {
+        val detector = FakeDetector()
+        val h = Harness(measurement = AttemptMeasurementDecision.OPEN_WINDOW, detector = detector)
+        h.controller.open()
+        h.controller.tap()
+        h.audio.finishWord()
+        h.pauses.finish(T.invitePauseMs)
+        detector.listener!!.onNoAttemptDetected(detector.lastHandle!!)
+
+        assertTrue(h.word().ringVisible)
+        assertTrue(h.persistence.attempts.isEmpty())
+        h.pauses.finish(T.turnMs)
+        assertFalse(h.word().ringVisible)
+        assertEquals(listOf(AttemptState.NO_ATTEMPT_DETECTED), h.persistence.attempts)
+    }
+
+    @Test
     fun afterAReplay_aLateResultFromTheStoppedWindow_isIgnored() = runBlocking<Unit> {
         val detector = FakeDetector()
         val h = Harness(measurement = AttemptMeasurementDecision.OPEN_WINDOW, detector = detector)
@@ -488,12 +567,19 @@ class ChildSessionControllerTest {
         }
         // Set to hold the next createInteraction; like Room, a cancelled write comes back as a Failure.
         var holdNextInteraction: CompletableDeferred<Unit>? = null
+        var holdAfterInteractionSaved: CompletableDeferred<Unit>? = null
         override suspend fun createInteraction(plan: InteractionPlan): AppResult<Unit> {
             holdNextInteraction?.let { gate ->
                 holdNextInteraction = null
                 try { gate.await() } catch (e: CancellationException) { return AppResult.Failure(AppError.Unavailable("cancelled")) }
             }
-            interactions += plan
+            if (interactions.none { it.sessionId == plan.sessionId && it.sequenceIndex == plan.sequenceIndex }) {
+                interactions += plan
+            }
+            holdAfterInteractionSaved?.let { gate ->
+                holdAfterInteractionSaved = null
+                try { gate.await() } catch (e: CancellationException) { return AppResult.Failure(AppError.Unavailable("cancelled")) }
+            }
             return AppResult.Success(Unit)
         }
         override suspend fun commitExposure(interactionId: InteractionId, committedAtMs: Long): AppResult<Unit> {
@@ -521,8 +607,10 @@ class ChildSessionControllerTest {
         }
         override suspend fun completedSessionCount(): AppResult<Int> =
             AppResult.Success(ended.count { it.second == SessionEndReason.COMPLETED })
-        override suspend fun lastCompletedAtMs(): AppResult<Long?> =
-            AppResult.Success(ended.indices.filter { ended[it].second == SessionEndReason.COMPLETED }.maxOfOrNull { endedAt[it] })
+        override suspend fun lastCompletedAtMs(atOrBeforeMs: Long): AppResult<Long?> =
+            AppResult.Success(ended.indices
+                .filter { ended[it].second == SessionEndReason.COMPLETED && endedAt[it] <= atOrBeforeMs }
+                .maxOfOrNull { endedAt[it] })
     }
 
     private class RecordingAudioService : AudioService {

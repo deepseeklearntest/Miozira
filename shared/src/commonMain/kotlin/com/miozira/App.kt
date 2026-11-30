@@ -102,6 +102,7 @@ fun MioziraApp(
             page = ParentPage.HOME
             familyPair = null
             familyRecordingController?.onBackground()
+            controller.openAfterLearningDataReset()
         }
     }
     MaterialTheme {
@@ -160,6 +161,9 @@ fun MioziraApp(
                                 scope.launch {
                                     familyRecordingController?.onBackground()
                                     parentActionsController.confirmReset()
+                                    if (parentAccess.state.value == ParentAccess.Locked) {
+                                        controller.openAfterLearningDataReset()
+                                    }
                                     parentController.refresh()
                                     familyPair = null
                                 }

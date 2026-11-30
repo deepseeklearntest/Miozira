@@ -304,7 +304,7 @@ Individual deletion should be:
 Child microphone capture must occur only during:
 
 ```text
-explicit 2–3 second response window
+explicit response window, at most four seconds for a standard word turn
 ```
 
 or adult family recording.

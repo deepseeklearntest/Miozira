@@ -21,6 +21,6 @@ interface SessionDao {
     @Query("SELECT COUNT(*) FROM session WHERE completion_reason = 'COMPLETED'")
     suspend fun completedSessionCount(): Int
 
-    @Query("SELECT MAX(ended_at_ms) FROM session WHERE completion_reason = 'COMPLETED'")
-    suspend fun lastCompletedAtMs(): Long?
+    @Query("SELECT MAX(ended_at_ms) FROM session WHERE completion_reason = 'COMPLETED' AND ended_at_ms <= :atOrBeforeMs")
+    suspend fun lastCompletedAtMs(atOrBeforeMs: Long): Long?
 }

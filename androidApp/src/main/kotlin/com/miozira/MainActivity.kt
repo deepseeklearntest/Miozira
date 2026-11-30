@@ -88,46 +88,42 @@ class MainActivity : ComponentActivity() {
             nowMs = { AndroidClock.nowMs() },
             idGenerator = { UUID.randomUUID().toString() },
         )
-        parentActionsController = ParentActionsController(
-            ResetService(
-                RoomResetCoordinator(
-                    resetDao = database.resetDao(),
-                    recordingCleanup = FamilyRecordingCleanup {
-                        when (val result = familyRepository.getAll()) {
-                            is com.miozira.core.result.AppResult.Failure -> result
-                            is com.miozira.core.result.AppResult.Success -> {
-                                var deleted = 0
-                                for (metadata in result.value) {
-                                    when (val deleteFile = familyService.delete(metadata.fileId)) {
-                                        is com.miozira.core.result.AppResult.Success -> {
-                                            when (val deleteMetadata = familyRepository.delete(metadata.pairId)) {
-                                                is com.miozira.core.result.AppResult.Success -> deleted++
-                                                is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup deleteMetadata
-                                            }
+        val resetService = ResetService(
+            RoomResetCoordinator(
+                resetDao = database.resetDao(),
+                recordingCleanup = FamilyRecordingCleanup {
+                    when (val result = familyRepository.getAll()) {
+                        is com.miozira.core.result.AppResult.Failure -> result
+                        is com.miozira.core.result.AppResult.Success -> {
+                            var deleted = 0
+                            for (metadata in result.value) {
+                                when (val deleteFile = familyService.delete(metadata.fileId)) {
+                                    is com.miozira.core.result.AppResult.Success -> {
+                                        when (val deleteMetadata = familyRepository.delete(metadata.pairId)) {
+                                            is com.miozira.core.result.AppResult.Success -> deleted++
+                                            is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup deleteMetadata
                                         }
-                                        is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup com.miozira.core.result.AppResult.Failure(
-                                            com.miozira.core.result.AppError.Unavailable("Could not delete family recordings"),
-                                        )
                                     }
+                                    is com.miozira.core.result.AppResult.Failure -> return@FamilyRecordingCleanup com.miozira.core.result.AppResult.Failure(
+                                        com.miozira.core.result.AppError.Unavailable("Could not delete family recordings"),
+                                    )
                                 }
-                                privateFileStore.deleteOrphanTemporaryFiles().let { cleanup ->
-                                    when (cleanup) {
-                                        is com.miozira.core.result.AppResult.Failure -> cleanup
-                                        is com.miozira.core.result.AppResult.Success -> com.miozira.core.result.AppResult.Success(deleted)
-                                    }
+                            }
+                            privateFileStore.deleteOrphanTemporaryFiles().let { cleanup ->
+                                when (cleanup) {
+                                    is com.miozira.core.result.AppResult.Failure -> cleanup
+                                    is com.miozira.core.result.AppResult.Success -> com.miozira.core.result.AppResult.Success(deleted)
                                 }
                             }
                         }
-                    },
-                    settings = settings,
-                    clock = AndroidClock,
-                    onResetComplete = {
-                        permissionHistory.edit().remove("record_audio_requested").apply()
-                    },
-                ),
+                    }
+                },
+                settings = settings,
+                clock = AndroidClock,
+                onResetComplete = {
+                    permissionHistory.edit().remove("record_audio_requested").apply()
+                },
             ),
-            settings,
-            permissionService,
         )
         parentController = ParentController(
             dataSource = RoomParentDataSource(database.interactionDao()),
@@ -184,6 +180,11 @@ class MainActivity : ComponentActivity() {
                     permissionService.getMicrophonePermissionState(),
                 )
             },
+        )
+        parentActionsController = ParentActionsController(
+            resetUserData = { childSessionController.resetLearningData { resetService.resetUserData() } },
+            settings = settings,
+            permissions = permissionService,
         )
         serviceScope.launch {
             privateFileStore.deleteOrphanTemporaryFiles()

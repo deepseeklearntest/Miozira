@@ -40,7 +40,15 @@ class SessionEndTest {
             RoomRecoveryService(database.recoveryDao(), Clock { 1_725_000_040_000L }).recoverInterruptedSessions()
 
             assertEquals(1, assertIs<Success<Int>>(sessions.completedSessionCount()).value)
-            assertEquals(firstEnd, assertIs<Success<Long?>>(sessions.lastCompletedAtMs()).value)
+            assertEquals(firstEnd, assertIs<Success<Long?>>(sessions.lastCompletedAtMs(Long.MAX_VALUE)).value)
+
+            val future = SessionId("future-session")
+            assertIs<Success<Unit>>(
+                sessions.createSession(future, secondEnd, PrototypeContentRepository.contentVersion, "prototype-0.1-v1"),
+            )
+            assertIs<Success<Unit>>(sessions.endSession(future, SessionEndReason.COMPLETED, secondEnd))
+            assertEquals(firstEnd, assertIs<Success<Long?>>(sessions.lastCompletedAtMs(firstEnd)).value)
+            assertEquals(secondEnd, assertIs<Success<Long?>>(sessions.lastCompletedAtMs(secondEnd)).value)
         } finally {
             database.close()
             context.deleteDatabase(databaseName)

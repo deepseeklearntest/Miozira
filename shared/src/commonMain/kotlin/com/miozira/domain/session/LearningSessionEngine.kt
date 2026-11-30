@@ -9,6 +9,8 @@ import com.miozira.core.result.AppError
 import com.miozira.core.result.AppResult
 import com.miozira.core.time.Clock
 import com.miozira.domain.adaptive.AdaptivePolicy
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class SessionSnapshot(
     val sessionId: SessionId,
@@ -40,7 +42,7 @@ interface SessionPersistence {
 
 interface SessionHistory {
     suspend fun completedSessionCount(): AppResult<Int>
-    suspend fun lastCompletedAtMs(): AppResult<Long?>
+    suspend fun lastCompletedAtMs(atOrBeforeMs: Long): AppResult<Long?>
 }
 
 data class PairSelection(
@@ -69,6 +71,7 @@ class LearningSessionEngine(
     private val recentPairWindow: Int = AdaptivePolicy().recentPairWindow,
 ) {
     private var session: SessionSnapshot? = null
+    private var pendingInteraction: InteractionPlan? = null
     private val history = mutableListOf<PairId>()
     private var currentPart: SessionPart? = null
     private var newPairsInBlock = 0
@@ -92,6 +95,29 @@ class LearningSessionEngine(
 
     suspend fun beginInteraction(step: SessionStep.Word, allowSpeakingInvite: Boolean = true): AppResult<InteractionPlan> {
         val current = session ?: return AppResult.Failure(AppError.InvalidState("Session has not started"))
+        // A cancelled Room call may already have inserted this sequence. Retry the same plan and ID.
+        val plan = pendingInteraction ?: planInteraction(current, step, allowSpeakingInvite)
+            ?: return AppResult.Failure(AppError.Unavailable("No eligible pair remains"))
+        pendingInteraction = plan
+        val result = persistence.createInteraction(plan)
+        currentCoroutineContext().ensureActive()
+        return when (result) {
+            is AppResult.Failure -> result
+            is AppResult.Success -> {
+                pendingInteraction = null
+                history += plan.pair.pairId
+                if (plan.selectionReason == NEW_INTRODUCTION) newPairsInBlock++
+                session = current.copy(interactionCount = current.interactionCount + 1)
+                AppResult.Success(plan)
+            }
+        }
+    }
+
+    private suspend fun planInteraction(
+        current: SessionSnapshot,
+        step: SessionStep.Word,
+        allowSpeakingInvite: Boolean,
+    ): InteractionPlan? {
         if (step.part != currentPart) {
             currentPart = step.part
             newPairsInBlock = 0
@@ -106,8 +132,8 @@ class LearningSessionEngine(
         val selection = planner?.selectNext(request)
             ?: pairs.firstOrNull { it.languageId == step.language && it.pairId !in request.recentPairIds }
                 ?.let { PairSelection(it, if (step.easy) "EASY_OPENER" else "FIXTURE_ORDER") }
-            ?: return AppResult.Failure(AppError.Unavailable("No eligible pair remains"))
-        val plan = InteractionPlan(
+            ?: return null
+        return InteractionPlan(
             interactionId = InteractionId(idGenerator("interaction")),
             sessionId = current.sessionId,
             pair = selection.pair,
@@ -115,15 +141,6 @@ class LearningSessionEngine(
             selectionReason = selection.reason,
             allowSpeakingInvite = allowSpeakingInvite,
         )
-        return when (val result = persistence.createInteraction(plan)) {
-            is AppResult.Failure -> result
-            is AppResult.Success -> {
-                history += selection.pair.pairId
-                if (selection.reason == NEW_INTRODUCTION) newPairsInBlock++
-                session = current.copy(interactionCount = current.interactionCount + 1)
-                AppResult.Success(plan)
-            }
-        }
     }
 
     suspend fun endSession(reason: SessionEndReason): AppResult<Unit> {
@@ -131,13 +148,18 @@ class LearningSessionEngine(
         return when (val result = persistence.endSession(current.sessionId, reason, clock.nowMs())) {
             is AppResult.Failure -> result
             is AppResult.Success -> {
-                session = null
-                history.clear()
-                currentPart = null
-                newPairsInBlock = 0
+                discardSession()
                 result
             }
         }
+    }
+
+    internal fun discardSession() {
+        session = null
+        pendingInteraction = null
+        history.clear()
+        currentPart = null
+        newPairsInBlock = 0
     }
 
     private companion object {

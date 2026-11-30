@@ -25,13 +25,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Runs one session from warm-up to quiet. Every word's phase change goes through [reduce];
@@ -57,6 +57,8 @@ class ChildSessionController(
     private val lock = Mutex()
     private var sessionActive = false
     private var paused = false
+    private var foreground = true
+    private var reopenAfterReset = false
     private var sessionStartedAtMs = 0L
     private var steps: List<SessionStep> = emptyList()
     private var stepIndex = 0
@@ -78,7 +80,35 @@ class ChildSessionController(
     private var nodTimer: Job? = null
 
     /** App start and every return to the foreground. */
-    suspend fun open() = lock.withLock { openLocked() }
+    suspend fun open() {
+        foreground = true
+        lock.withLock {
+            if (foreground) openLocked()
+        }
+    }
+
+    suspend fun openAfterLearningDataReset() = lock.withLock {
+        if (foreground && reopenAfterReset) openLocked()
+    }
+
+    /** Stop the active session before an erase can remove its rows, even if a later reset step fails. */
+    suspend fun <T> resetLearningData(erase: suspend () -> T): T = lock.withLock {
+        withContext(NonCancellable) {
+            cancelTimers()
+            sessionActive = false
+            paused = false
+            reopenAfterReset = true
+            interaction = null
+            pair = null
+            listening = null
+            _state.value = ChildScreenState.Quiet
+            timer?.join()
+            audioService.stopAll()
+            speechAttemptDetector?.stopAll()
+            engine.discardSession()
+            erase()
+        }
+    }
 
     /** Parent area: starts a session even when today's is finished. */
     suspend fun startExtraSession() = lock.withLock {
@@ -103,6 +133,7 @@ class ChildSessionController(
     }
 
     fun onBackground() {
+        foreground = false
         if (!sessionActive) return
         cancelTimers()
         paused = true
@@ -115,6 +146,7 @@ class ChildSessionController(
     }
 
     private suspend fun openLocked() {
+        reopenAfterReset = false
         if (sessionActive) {
             if (!paused) return
             if (schedule.isSameDay(sessionStartedAtMs, clock.nowMs())) return resume()
@@ -265,6 +297,7 @@ class ChildSessionController(
     }
 
     private suspend fun play(state: InteractionState) {
+        if (!isPlaying(state.interactionId)) return
         val word = pair ?: return
         val result = audioService.playCanonicalWord(
             WordPlaybackRequest(
@@ -424,6 +457,10 @@ class ChildSessionController(
                 // listens again with a new handle. A result delivered inside start() is accepted too.
                 if (listening != handle && startingFor != handle.interactionId) return@launch
                 listening = null
+                if (state == AttemptState.NO_ATTEMPT_DETECTED) {
+                    heldResult = state
+                    return@launch
+                }
                 dispatch(InteractionEvent.AttemptResultRecorded(handle.sessionId, handle.interactionId, state))
             }
         }

@@ -34,7 +34,7 @@ class ParentActionsControllerTest {
         reset: ResetService = ResetService(FakeCoordinator()),
         settings: FakeSettings = FakeSettings(),
         permissions: FakePermissions = FakePermissions(NOT_DETERMINED),
-    ) = ParentActionsController(reset, settings, permissions)
+    ) = ParentActionsController(reset::resetUserData, settings, permissions)
 
     @Test
     fun turningListeningOn_withPermissionGranted_savesOn() = runBlocking {

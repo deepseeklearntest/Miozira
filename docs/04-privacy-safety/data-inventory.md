@@ -682,7 +682,8 @@ NOT_MEASURED
 ## 10.3 Raw child microphone PCM
 
 **Purpose:** transient signal analysis only.  
-**Source:** device microphone during explicit 2–3 second window.  
+**Source:** device microphone during the explicit response window, at most four seconds for a standard word turn.
+
 **Persistence:** **transient only**.  
 **Storage:** memory buffer only.  
 **Sensitivity:** D3-like raw voice sensitivity, but not persisted.  
